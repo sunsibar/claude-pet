@@ -12,6 +12,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 STATE_DIR = os.path.join(HERE, "state")
 CHOICE_FILE = os.path.join(HERE, "chosen-pet.txt")
 
+BLINK_OFF_FILE = os.path.join(HERE, "blink-off")  # exists = no blinking (python3 pet.py blink off)
+BLINK_MOODS = {"startled", "defensive", "yesbut"}  # strong moods: the pet runs through colors when one starts ...
+BLINK_COLORS = ["38;5;203", "38;5;214", "38;5;120", "38;5;213"]  # ... one per second (red, orange, green, pink), then its own color
 COLORS = {"gloop": "38;5;75", "bandit": "38;5;141", "quack": "38;5;220", "steep": "38;5;180"}  # ANSI 256 colors
 WIDTH = 13          # columns reserved for the pet before the text starts
 DONE_TO_IDLE = 30   # seconds before "done" relaxes back to "idle"
@@ -24,10 +27,11 @@ WAIT = re.compile(r"(in the background|still running|will be notified|get notifi
 # After that (or for moods without a HOLD time), any new mood replaces it.
 PRIORITY = [["startled"], ["defensive"], ["embarrassed", "confused", "failed"], ["careful"],
             ["asking", "hectic", "working", "thinking", "lecturing", "singing", "done",
-             "idle", "sleeping", "chilling", "playing", "surprised"]]
+             "idle", "sleeping", "chilling", "playing", "surprised", "yesbut"]]
 RANK = {m: i for i, row in enumerate(PRIORITY) for m in row}  # lower number = higher priority
 HOLD = {"startled": 20, "defensive": 60, "embarrassed": 5, "confused": 5, "failed": 5}  # seconds
 VARIANTS = {"startled": "surprised"}  # one more option, picked at random like @startled~name ones
+FALLBACK = {"yesbut": "done"}  # a pet without animations for this mood shows that mood instead
 SWITCH = 300        # a mood with alternative animations (@idle~name in the pet file) re-picks one every this many seconds
 EXCITED = 25        # ... but "working" always starts with its first animation (the excited one) for this long
 THINK_TO_WORK = 10  # seconds of "thinking" after your prompt before it counts as "working"
@@ -40,6 +44,27 @@ LECTURE_CHARS = 1500   # an answer this long (characters) = "lecturing" or "sing
 LECTURE_SPEED = 150    # ... for one second per this many characters ...
 LECTURE_MAX = 20       # ... but at most this many seconds, then "done"
 CONFUSED_WINDOW = 120  # a second tool failure within this many seconds = "confused"
+YESBUT_FOR = 30        # "yesbut" (Claude agrees but actually corrects you) plays this many seconds (or until the next event), then "done"
+# "yesbut": the answer approves your text/claim and then corrects it. Two patterns, measured on 900
+# hand-labeled past answers (right 19 of 22 times together, but they catch only ~1 in 15 hidden corrections):
+# - approval + "N small fixes/corrections" ("Good. Two small fixes: ...", "Mostly right, with three fixes")
+# - "Mostly ..." / "Yes, partly" + but/however/except/catch/fixes in the same or the next sentence
+# Phrases like "you're right that", "partly", "yes, but", "agreed" were wrong more often than right.
+YESBUT_FIX = re.compile(r"\b(?:one|two|three|four|a\s+few|some)\s+(?:small\s+|minor\s+|tiny\s+)?(?:fix(?:es)?|corrections?)\b", re.I)
+YESBUT_OK = re.compile(r"\b(?:yes|right|correct|accurate|fine|good|ok|okay|works|fair|fits|clear|true|holds|mostly|largely)\b", re.I)
+YESBUT_MOSTLY = re.compile(r"^\W*(?:mostly|yes,? partly)\b", re.I | re.M)
+YESBUT_BUT = re.compile(r"\b(?:but|however|though|although|except|one catch|caveat|(?:one|two|three|a few) (?:small |minor )?(?:fix(?:es)?|corrections?))\b", re.I)
+def yes_but(text):
+    text = re.sub(r"^\s*>.*$", "", text, flags=re.M)  # quoted lines
+    text = re.sub(r"(?im)^.*are you saying:.*$|^.*reminder to yourself.*$", "", text)  # paraphrase of your prompt
+    text = re.sub(r'"[^"\n]{0,600}"|“[^”\n]{0,600}”|`[^`\n]{0,600}`', '""', text)[:600]  # quoted words; start only
+    if any(YESBUT_OK.search(text[max(0, m.start() - 200):m.start()]) for m in YESBUT_FIX.finditer(text)):
+        return True
+    m = YESBUT_MOSTLY.search(text)
+    if m:  # rest of that sentence plus the next one
+        near = " ".join(re.split(r"(?<=[.!?])\s+|\n+", text[m.end():])[:2])
+        return bool(YESBUT_BUT.search(near))
+    return False
 # a prompt matching this = "defensive" (you are insulting it); checked before OOPS
 # a prompt matching this = "embarrassed" (you are correcting it)
 # tested on ~7000 past prompts: ~1.4% false alarms, mostly swearing at the situation
@@ -188,7 +213,8 @@ def pick_frame(mood_data, t):
 
 def pick_variant(pet, mood, t, line):
     """Which of the mood's animations to show (@mood, @mood~a, @mood~b ...), and the time within it."""
-    names = [m for m in pet if m == mood or m.startswith(mood + "~")] or ["idle"]
+    names = ([m for m in pet if m == mood or m.startswith(mood + "~")]
+             or [m for m in pet if m == FALLBACK.get(mood) or m.startswith(f"{FALLBACK.get(mood)}~")] or ["idle"])
     if VARIANTS.get(mood) in pet:
         names.append(VARIANTS[mood])  # e.g. "surprised" is one more option for "startled"
     start = EXCITED if mood == "working" else 0
@@ -205,6 +231,7 @@ def base_mood(st, now):
     relax = {  # mood: (after this many seconds, becomes this mood)
         "startled": (HOLD["startled"], "careful"),
         "lecturing": (st.get("lecture_for", 0), "done"),
+        "yesbut": (YESBUT_FOR, "done"),
         "singing": (st.get("lecture_for", 0), "done"),
         "done": (DONE_TO_IDLE, "idle"),
         "idle": (IDLE_TO_SLEEP, NAPS[st.get("line", 0) % len(NAPS)]),
@@ -240,6 +267,8 @@ def show(name):
     right = [f"\033[{talk}m{main}\033[0m", f"\033[2m{aside}\033[0m", "", f"\033[2m{model}  {folder}\033[0m"]
 
     color = COLORS.get(name, "0")
+    if mood in BLINK_MOODS and t < len(BLINK_COLORS) and not os.path.exists(BLINK_OFF_FILE):
+        color = BLINK_COLORS[t]
     out = []
     for r in range(4):
         row = frame[r] if r < len(frame) else ""
@@ -286,6 +315,8 @@ def hook():
         n = len(text)
         if st.pop("bg", None) or WAIT.search(text):
             mood = random.choice(NAPS)  # waiting on background work
+        elif yes_but(text):
+            mood = "yesbut"
         elif n >= LECTURE_CHARS:
             mood = random.choice(["lecturing", "singing"])
             st["lecture_for"] = min(LECTURE_MAX, n / LECTURE_SPEED)
@@ -322,6 +353,13 @@ def pick(name):
     with open(CHOICE_FILE, "w") as f:
         f.write(name + "\n")
     print(f"pet is now {name}")
+
+def blink(arg):
+    if arg == "off":
+        open(BLINK_OFF_FILE, "w").close()
+    elif arg == "on" and os.path.exists(BLINK_OFF_FILE):
+        os.remove(BLINK_OFF_FILE)
+    print("blinking is " + ("off" if os.path.exists(BLINK_OFF_FILE) else "on"))
 
 def list_pets():
     cur = chosen()
@@ -405,6 +443,8 @@ if __name__ == "__main__":
     arg = sys.argv[2] if len(sys.argv) > 2 else None
     if cmd == "pick" and arg:
         pick(arg)
+    elif cmd == "blink" and arg in ("on", "off"):
+        blink(arg)
     elif cmd == "list":
         list_pets()
     elif cmd == "install":

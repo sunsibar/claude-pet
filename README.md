@@ -43,6 +43,9 @@ To remove the pet: `python3 ~/.claude/pet/pet.py uninstall` (also saves a dated 
 - Some Claude Code versions have a bug where only the first line of a multi-line status line shows.
 ## Moods and their triggers
 
+Strong moods (startled, defensive, yesbut) make the pet run through a few colors for its first 4 seconds before it settles back to its own color, so you notice. To turn this off: `python3 ~/.claude/pet/pet.py blink off` (`blink on` to turn it back on).
+
+
 Click a mood to see it.
 
 <details><summary><b>idle</b> — at session start, and 30 seconds after "done".</summary>
@@ -59,7 +62,7 @@ Click a mood to see it.
 <img src="gifs/gloop-playing.gif" width="32%" alt="gloop playing"> <img src="gifs/bandit-playing.gif" width="32%" alt="bandit playing"> <img src="gifs/quack-playing.gif" width="32%" alt="quack playing">
 
 </details>
-<details><summary><b>thinking</b> — right after you send a prompt. Switches to "working" after 10 seconds or at the first tool call.</summary>
+<details><summary><b>thinking</b> — right after you send a prompt. Switches to "working" after 10 seconds or at the first tool call (a guess by time: Claude Code doesn't report actual thinking).</summary>
 
 <img src="gifs/gloop-thinking.gif" width="32%" alt="gloop thinking"> <img src="gifs/bandit-thinking.gif" width="32%" alt="bandit thinking"> <img src="gifs/quack-thinking.gif" width="32%" alt="quack thinking">
 
@@ -89,7 +92,7 @@ Click a mood to see it.
 <img src="gifs/gloop-confused.gif" width="32%" alt="gloop confused"> <img src="gifs/bandit-confused.gif" width="32%" alt="bandit confused"> <img src="gifs/quack-confused.gif" width="32%" alt="quack confused">
 
 </details>
-<details><summary><b>startled</b> — when you yell: 60%+ of your prompt's letters are capitals.</summary>
+<details><summary><b>startled</b> — when you yell: 60%+ of your prompt's letters are capitals (underscored CONSTANT_NAMES don't count). Stays 20 seconds.</summary>
 
 <img src="gifs/gloop-startled.gif?v=2" width="32%" alt="gloop startled"> <img src="gifs/bandit-startled.gif?v=2" width="32%" alt="bandit startled"> <img src="gifs/quack-startled.gif?v=2" width="32%" alt="quack startled">
 
@@ -98,18 +101,12 @@ Blob and raccoon are startled like this or, half the time, jumpy:
 <img src="gifs/gloop-surprised.gif" width="32%" alt="gloop surprised"> <img src="gifs/bandit-surprised.gif" width="32%" alt="bandit surprised">
 
 </details>
-<details open><summary><b>careful</b> — after 20 seconds of being startled, takes small, cautious steps until the next event changes its mood.</summary>
-
-<img src="gifs/gloop-careful.gif" width="32%" alt="gloop careful"> <img src="gifs/bandit-careful.gif" width="32%" alt="bandit careful"> <img src="gifs/quack-careful.gif" width="32%" alt="quack careful">
-
-</details>
-
 <details><summary><b>defensive</b> — when your prompt insults it ("you are useless", "wtf", "are you kidding me", …). Stays 60 seconds.</summary>
 
 <img src="gifs/gloop-defensive.gif" width="32%" alt="gloop defensive"> <img src="gifs/bandit-defensive.gif" width="32%" alt="bandit defensive"> <img src="gifs/quack-defensive.gif" width="32%" alt="quack defensive">
 
 </details>
-<details><summary><b>embarrassed</b> — when your prompt is a correction ("no" at start of sentence, "wrong", "undo", "revert", "why did you", …). Stays 5 seconds.</summary>
+<details><summary><b>embarrassed</b> — when your prompt is a correction ("no", "wrong", "undo", "revert", "why did you", …). Stays 5 seconds.</summary>
 
 <img src="gifs/gloop-embarrassed.gif" width="32%" alt="gloop embarrassed"> <img src="gifs/bandit-embarrassed.gif" width="32%" alt="bandit embarrassed"> <img src="gifs/quack-embarrassed.gif" width="32%" alt="quack embarrassed">
 
@@ -119,7 +116,10 @@ Blob and raccoon are startled like this or, half the time, jumpy:
 <img src="gifs/gloop-done.gif" width="32%" alt="gloop done"> <img src="gifs/bandit-done.gif" width="32%" alt="bandit done"> <img src="gifs/quack-done.gif" width="32%" alt="quack done">
 
 </details>
-<details><summary><b>lecturing</b> or <b>singing</b> (random) — after a long response (1500+ characters). Lasts 1 s per 150 characters (max 20 s), then switches to "done".</summary>
+<details><summary><b>yesbut</b> — when Claude's answer approves your text or claim and then corrects it ("Good. Two small fixes: …", "Mostly right, with three fixes", "Mostly, yes, but there's a catch"). Right ~9 times in 10 on past chats, but it only catches about 1 in 15 such answers: other wordings ("you're right that …", "partly", "yes, but") were wrong more often than right. Quoted text is ignored. Lasts 30 seconds or until the next event, then "done".</summary>
+
+</details>
+<details><summary><b>lecturing</b> or <b>singing</b> (random) — after a long response (1500+ characters). Lasts 1 s per 150 characters (max 20 s), then switches to "done". Plays after the response because Claude Code only tells add-ons once the text is complete.</summary>
 
 <img src="gifs/gloop-lecturing.gif" width="32%" alt="gloop lecturing"> <img src="gifs/bandit-lecturing.gif" width="32%" alt="bandit lecturing"> <img src="gifs/quack-lecturing.gif" width="32%" alt="quack lecturing">
 
@@ -127,13 +127,11 @@ Blob and raccoon are startled like this or, half the time, jumpy:
 
 </details>
 
-## Internals and how to customize
-
-### Priorities
-From highest to lowest: startled → defensive → embarrassed/confused/failed → careful → all other moods.
+**Priorities.** From highest to lowest: startled → defensive → embarrassed/confused/failed → all other moods.
 A mood with a hold time (startled 20 s, defensive 60 s, embarrassed 5 s, confused 5 s, failed 5 s) can only be replaced by an equal or higher mood during that time; afterwards, by the next event. So an insulted pet keeps sulking through your next prompt.
 
 All numbers (timings, thresholds, priorities) and trigger words can be changed at the top of `pet.py`.
+## Internals and how to customize
 
 ### Files
 
@@ -146,7 +144,7 @@ All numbers (timings, thresholds, priorities) and trigger words can be changed a
 
 ### Art format
 
-- A line starting with `@mood` begins a mood section. Moods: `idle`, `thinking`, `working`, `asking`, `done`, `failed`, `embarrassed`, `hectic`, `confused`, `startled`, `careful`, `surprised` (optional, shown instead of startled half the time), `defensive`, `lecturing`, `singing`, `sleeping`, `chilling`, `playing`.
+- A line starting with `@mood` begins a mood section. Moods: `idle`, `thinking`, `working`, `asking`, `done`, `failed`, `embarrassed`, `hectic`, `confused`, `startled`, `surprised` (optional, shown instead of startled half the time), `defensive`, `yesbut`, `lecturing`, `singing`, `sleeping`, `chilling`, `playing`.
 - After the mood name you can write a frame order (frame numbers start at 0):
   `@idle 0 0 1 0 2`
   Use `|` to split into a play-once part and a looping part:
